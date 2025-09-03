@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Astro Math Duel — 2025 Modern Rebuild</title>
+<style>
+  :root{
+    --bg1:#060a14; --bg2:#0b1220; --ink:#eaf2ff; --soft:#93c5fd33;
+    --ui:#1f2937; --glass:#0b1220cc; --outline:#2b3b59; --neon:#38bdf8; --accent:#22d3ee; --warn:#f59e0b; --bad:#fb7185; --ok:#34d399;
+  }
+  html,body{height:100%;margin:0;background:radial-gradient(1200px 800px at 50% -200px,#0a1327 10%,#060a14 60%,#04070d 100%);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui;overflow:hidden}
+  header{position:fixed;top:10px;left:0;right:0;display:flex;justify-content:center;gap:.6rem;z-index:5}
+  .pill{background:linear-gradient(180deg,#101b2e,#0e1729);border:1px solid #1f2f4d;border-radius:999px;padding:.42rem .8rem;box-shadow:0 0 0 1px #0b1220,inset 0 0 12px #081020;color:#cfe7ff;font-weight:800}
+  #xWrap{display:none}
+  canvas{display:block;width:100vw;height:100vh;background:linear-gradient(180deg,#020617,#0b1220)}
+
+  /* On-screen controls */
+  .controls{position:fixed;left:0;right:0;bottom:14px;display:flex;justify-content:space-between;align-items:end;padding:0 14px;z-index:6;pointer-events:none}
+  .ctrl{pointer-events:auto;width:66px;height:66px;border-radius:14px;border:1px dashed #ffffff33;background:linear-gradient(180deg,#0e1323cc,#0a0f1dcc);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;color:#dbeafe;opacity:.6;user-select:none;touch-action:none}
+  .ctrl.fire{width:88px;height:88px;border-radius:999px}
+
+  /* Overlays */
+  .overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.65);z-index:10}
+  .panel{background:linear-gradient(180deg,#111a2e,#0f172a);border:1px solid #243451;box-shadow:0 10px 40px #0007,inset 0 0 40px #0a1220; padding:2rem;border-radius:18px;max-width:520px;color:#cfe7ff;text-align:center}
+  .btn{margin-top:1rem;padding:.8rem 1.2rem;border:none;border-radius:12px;font-weight:900;cursor:pointer;color:#021118;background:linear-gradient(90deg,#34d399,#22d3ee);box-shadow:0 6px 22px #22d3ee33}
+  .donate{margin-top:1rem;text-align:left}
+  .donate a{display:block;color:#8bdcff;text-decoration:none;margin:.25rem 0}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <span class="pill">Score <strong id="score">0</strong></span>
+  <span class="pill">Lives <strong id="lives">3</strong></span>
+  <span class="pill">Round <strong id="round">0</strong></span>
+  <span class="pill" id="xWrap">x = <strong id="xVal">1</strong></span>
+</header>
+<canvas id="game"></canvas>
+<div class="controls">
+  <div class="ctrl" id="btnLeft">LEFT</div>
+  <div class="ctrl fire" id="btnFire">FIRE</div>
+  <div class="ctrl" id="btnRight">RIGHT</div>
+</div>
+
+<section class="overlay" id="splash">
+  <div class="panel">
+    <h2 style="margin-top:0">Astro Math Duel</h2>
+    <p>Shoot the ship with the <b>larger value</b>. A wrong shot costs a life.</p>
+    <p style="opacity:.85">Progression → Rounds: 1–4 + | 5–9 +/− | 10–24 + − × ÷ | 25–59 add <i>fractions/decimals</i> | 60+ add <b>algebra</b>.</p>
+    <div class="donate">
+      <a href="https://cash.app/$GrooveTime100">CashApp $GrooveTime100</a>
+      <a href="https://www.paypal.me/GrooveTime100">PayPal paypal.me/GrooveTime100</a>
+      <a href="https://venmo.com/u/GrooveTime100">Venmo @GrooveTime100</a>
+    </div>
+    <button class="btn" id="btnStart">Start Game</button>
+  </div>
+</section>
+<section class="overlay hidden" id="gameover">
+  <div class="panel">
+    <h2>Game Over</h2>
+    <p>Final Score: <strong id="finalScore">0</strong></p>
+    <div class="donate">
+      <a href="https://cash.app/$GrooveTime100">CashApp $GrooveTime100</a>
+      <a href="https://www.paypal.me/GrooveTime100">PayPal paypal.me/GrooveTime100</a>
+      <a href="https://venmo.com/u/GrooveTime100">Venmo @GrooveTime100</a>
+    </div>
+    <button class="btn" id="btnAgain">Play Again</button>
+  </div>
+</section>
+
+<script>
+// ========= Core State =========
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+function fit(){canvas.width = innerWidth; canvas.height = innerHeight;} fit(); addEventListener('resize', fit);
+let playing=false, score=0, lives=3, round=0, xValue=1;
+let lasers=[], pairs=[], nextPairId=1;
+let leftHeld=false, rightHeld=false;
+const UI = {score:qs('#score'), lives:qs('#lives'), round:qs('#round'), xWrap:qs('#xWrap'), xVal:qs('#xVal')};
+const SPL=qs('#splash'), GOV=qs('#gameover');
+function qs(s){return document.querySelector(s)}
+
+// ========== Audio (pew / boom) ==========
+let actx, unlocked=false;
+function unlock(){ if(unlocked) return; actx = new (window.AudioContext||window.webkitAudioContext)(); unlocked=true; }
+function pew(){ if(!unlocked) return; const o=actx.createOscillator(), g=actx.createGain(); o.type='square'; o.frequency.setValueAtTime(880, actx.currentTime); o.frequency.exponentialRampToValueAtTime(220, actx.currentTime+0.12); g.gain.setValueAtTime(0.25, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime+0.12); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime+0.12); }
+function boom(){ if(!unlocked) return; const o=actx.createOscillator(), g=actx.createGain(); o.type='sawtooth'; o.frequency.setValueAtTime(120, actx.currentTime); o.frequency.exponentialRampToValueAtTime(40, actx.currentTime+0.25); g.gain.setValueAtTime(0.35, actx.currentTime); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime+0.3); o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime+0.3); }
+
+// ========== Player ==========
+const player = { x: canvas.width/2, y: canvas.height-86, w:56, h:66, speed:7.5 };
+function drawPlayer(){
+  // hull
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.shadowColor = '#ff8c00'; ctx.shadowBlur=18;
+  // thruster glow
+  ctx.fillStyle='rgba(255,140,0,0.85)';
+  ctx.beginPath(); ctx.ellipse(0, player.h/2-2, 9, 15, 0, 0, Math.PI*2); ctx.fill();
+  ctx.shadowBlur=0;
+  // ship body (modern fighter)
+  const w=player.w, h=player.h;
+  const grad=ctx.createLinearGradient(0,-h/2,0,h/2); grad.addColorStop(0,'#8be9ff'); grad.addColorStop(1,'#2ab3e6');
+  ctx.fillStyle=grad; ctx.strokeStyle='#0ea5b7'; ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(0,-h/2); ctx.lineTo(-w/2+8,h/2-10); ctx.lineTo(0,h/2-2); ctx.lineTo(w/2-8,h/2-10); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // wings
+  ctx.fillStyle='#a7f3ff'; ctx.globalAlpha=.9;
+  ctx.beginPath(); ctx.moveTo(-w/2,0); ctx.lineTo(-w/2-14,10); ctx.lineTo(-w/4, h/2-8); ctx.lineTo(-w/3, 6); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(w/2,0); ctx.lineTo(w/2+14,10); ctx.lineTo(w/4,  h/2-8); ctx.lineTo(w/3, 6); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha=1;
+  ctx.restore();
+}
+
+// ========== Laser ==========
+function shoot(){ lasers.push({x:player.x, y:player.y-28, v:14, w:4, h:26}); pew(); }
+function drawLaser(b){ ctx.save(); ctx.shadowColor= '#7ee3ff'; ctx.shadowBlur=12; ctx.fillStyle='#bbf7ff'; ctx.fillRect(b.x-b.w/2, b.y-b.h, b.w, b.h); ctx.restore(); }
+
+// ========== Enemy ships ==========
+function makeShip(x,y,expr,type){ return {x,y,w:112,h:68, value:expr.value, text:expr.text, higher:false, pairId:0, speed:0.6+Math.min(1.2, round*0.015), type}; }
+function drawShip(s){
+  const cx=s.x+s.w/2, cy=s.y+s.h/2;
+  ctx.save();
+  // ship body variants: 0=delta (points to player), 1=fuselage, 2=winged
+  if(s.type===0){ // triangular interceptor oriented downwards
+    ctx.translate(cx,cy);
+    ctx.rotate(0); // pointing toward player already (down)
+    const g=ctx.createLinearGradient(0,-s.h/2,0,s.h/2); g.addColorStop(0,'#3b82f6'); g.addColorStop(1,'#1e40af');
+    ctx.fillStyle=g; ctx.strokeStyle='#93c5fd'; ctx.lineWidth=2; ctx.beginPath();
+    ctx.moveTo(0,-s.h/2); ctx.lineTo(-s.w/2, s.h/2); ctx.lineTo(s.w/2, s.h/2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // thrusters
+    ctx.fillStyle='#9ca3af'; ctx.fillRect(-10, s.h/2-10, 20,6);
+    ctx.restore();
+  } else if(s.type===1){ // fuselage with side pods
+    ctx.save(); ctx.translate(cx,cy);
+    const g=ctx.createLinearGradient(-s.w/2,0,s.w/2,0); g.addColorStop(0,'#60a5fa'); g.addColorStop(1,'#2563eb');
+    ctx.fillStyle=g; ctx.strokeStyle='#93c5fd'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.roundRect(-s.w/2, -s.h/2, s.w, s.h, 14); ctx.fill(); ctx.stroke();
+    ctx.fillStyle='#7dd3fc'; ctx.fillRect(-s.w/2-14,-10,16,20); ctx.fillRect(s.w/2-2,-10,16,20);
+    ctx.restore();
+  } else { // winged attacker
+    ctx.save(); ctx.translate(cx,cy);
+    const g=ctx.createLinearGradient(0,-s.h/2,0,s.h/2); g.addColorStop(0,'#7dd3fc'); g.addColorStop(1,'#2563eb');
+    ctx.fillStyle=g; ctx.strokeStyle='#93c5fd'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(-s.w/2, 6); ctx.lineTo(-s.w/2-18, s.h/2-6); ctx.lineTo(-s.w/3, s.h/2-4); ctx.lineTo(-8, -s.h/2);
+    ctx.lineTo(8, -s.h/2); ctx.lineTo(s.w/3, s.h/2-4); ctx.lineTo(s.w/2+18, s.h/2-6); ctx.lineTo(s.w/2, 6); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  // value chip (upright, high contrast)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.shadowColor='#000'; ctx.shadowBlur=8;
+  ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(-s.w*0.36, -18, s.w*0.72, 36);
+  ctx.strokeStyle='#a5b4fc'; ctx.strokeRect(-s.w*0.36, -18, s.w*0.72, 36);
+  ctx.shadowBlur=0; ctx.fillStyle='#fff'; ctx.font='bold 22px Inter, Arial'; ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(s.text, 0, 0);
+  ctx.restore();
+}
+
+// ========== Math generator ==========
+function rInt(n){return Math.floor(Math.random()*n)}
+function gcd(a,b){while(b){[a,b]=[b,a%b]} return Math.abs(a)}
+function fr(){ let a=1+rInt(9), b=2+rInt(8); const d=gcd(a,b); a/=d; b/=d; return {text:`${a}/${b}`, value:a/b}; }
+function dec(){ const n=(Math.random()*20).toFixed(1); return {text:n, value:+n}; }
+function add(){ const a=rInt(11), b=rInt(11); return {text:`${a}+${b}`, value:a+b}; }
+function addSub(){ const a=rInt(21), b=rInt(21); return Math.random()<0.5?{text:`${a}+${b}`, value:a+b}:{text:`${a}-${b}`, value:a-b}; }
+function mulDiv(){ const a=1+rInt(10), b=1+rInt(10); return Math.random()<0.5?{text:`${a}×${b}`, value:a*b}:{text:`${a*b}÷${a}`, value:b}; }
+function easyEq(){ const A=1+rInt(5), B=rInt(10); return {text:`${A}x+${B}`, value:A*xValue+B}; }
+function genExpr(){
+  if(round<5) return add();
+  if(round<10) return addSub();
+  if(round<25){ const r=Math.random(); return r<.5?addSub():mulDiv(); }
+  if(round<60){ const r=Math.random(); if(r<.3) return mulDiv(); if(r<.55) return fr(); if(r<.8) return dec(); return addSub(); }
+  xValue = 1 + rInt(9); UI.xWrap.style.display='inline-flex'; UI.xVal.textContent=xValue;
+  const r=Math.random(); if(r<.45) return easyEq(); if(r<.65) return mulDiv(); if(r<.85) return fr(); return dec();
+}
+
+// ========== Spawning & Pacing ==========
+function makePair(){
+  let e1=genExpr(), e2=genExpr();
+  let tries=0; while(Math.abs(e1.value-e2.value)<1e-9 && tries<10){ e2=genExpr(); tries++; }
+  const y=-90, gap=140; const xMid=canvas.width/2; const x1=xMid-gap, x2=xMid+gap-112;
+  const type1 = rInt(3), type2=rInt(3);
+  const s1 = makeShip(x1,y,e1,type1), s2= makeShip(x2,y,e2,type2);
+  const pid = nextPairId++; s1.pairId=pid; s2.pairId=pid;
+  if(e1.value>e2.value) s1.higher=true; else s2.higher=true;
+  pairs.push([s1,s2]);
+  round++; UI.round.textContent=round;
+}
+
+function pacing(){
+  if(pairs.length===0){ makePair(); return; }
+  const last = pairs[pairs.length-1];
+  const yTop = Math.max(last[0].y+last[0].h, last[1].y+last[1].h);
+  if(yTop>canvas.height*0.7 && pairs.length<3) makePair();
+}
+
+// ========== Update/Draw ==========
+function update(){ if(!playing) return;
+  // player move
+  if(leftHeld) player.x -= player.speed; if(rightHeld) player.x += player.speed;
+  player.x = Math.max(36, Math.min(canvas.width-36, player.x));
+  // lasers
+  for(const b of lasers) b.y -= b.v; lasers = lasers.filter(b=> b.y>-40);
+  // enemies
+  for(const p of pairs){ for(const s of p){ s.y += s.speed; }}
+  // missed pairs
+  for(let i=pairs.length-1;i>=0;i--){ const [a,b]=pairs[i]; if(a.y>canvas.height && b.y>canvas.height){ pairs.splice(i,1); lives--; UI.lives.textContent=lives; if(lives<=0) return endGame(); }}
+  // collisions (stop at first ship)
+  outer: for(let i=lasers.length-1;i>=0;i--){ const L=lasers[i];
+    for(let pi=0; pi<pairs.length; pi++){
+      const pair=pairs[pi]; for(let s of pair){
+        if(L.x > s.x && L.x < s.x+s.w && L.y> s.y && L.y < s.y+s.h){ lasers.splice(i,1);
+          if(s.higher){ score += Math.max(1, Math.round(Math.abs(s.value))); UI.score.textContent=score; pairs.splice(pi,1); boom(); }
+          else { lives--; UI.lives.textContent=lives; if(lives<=0){ endGame(); } }
+          break outer;
+        }
+      }
+    }
+  }
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!playing) return;
+  // parallax star field
+  drawStars();
+  // player
+  drawPlayer();
+  // lasers
+  for(const b of lasers) drawLaser(b);
+  // enemies
+  for(const [a,b] of pairs){ drawShip(a); drawShip(b); }
+}
+
+// simple parallax
+const starsL=[], starsM=[], starsS=[];
+(function initStars(){ for(let i=0;i<70;i++) starsL.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight}); for(let i=0;i<100;i++) starsM.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight}); for(let i=0;i<140;i++) starsS.push({x:Math.random()*innerWidth,y:Math.random()*innerHeight}); })();
+function drawStars(){ ctx.save(); ctx.fillStyle='#0b1220'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#1f2a44'; for(const s of starsL){ s.y+=0.15; if(s.y>canvas.height) s.y=0; ctx.fillRect(s.x,s.y,2,2);} 
+  ctx.fillStyle='#27406b'; for(const s of starsM){ s.y+=0.25; if(s.y>canvas.height) s.y=0; ctx.fillRect(s.x,s.y,1.5,1.5);} 
+  ctx.fillStyle='#355a93'; for(const s of starsS){ s.y+=0.45; if(s.y>canvas.height) s.y=0; ctx.fillRect(s.x,s.y,1,1);} ctx.restore(); }
+
+function loop(){ update(); draw(); pacing(); requestAnimationFrame(loop);} loop();
+
+// ========== Game Flow ==========
+function reset(){ score=0; lives=3; round=0; xValue=1; UI.score.textContent=score; UI.lives.textContent=lives; UI.round.textContent=round; UI.xWrap.style.display='none'; lasers=[]; pairs=[]; nextPairId=1; player.x=canvas.width/2; }
+function startGame(){ unlock(); reset(); playing=true; SPL.classList.add('hidden'); GOV.classList.add('hidden'); }
+function endGame(){ playing=false; qs('#finalScore').textContent=score; GOV.classList.remove('hidden'); }
+qs('#btnStart').addEventListener('click', startGame, {passive:true});
+qs('#btnAgain').addEventListener('click', startGame, {passive:true});
+
+// ========== Input ==========
+addEventListener('keydown', e=>{ if(!playing) return; if(e.code==='ArrowLeft') leftHeld=true; if(e.code==='ArrowRight') rightHeld=true; if(e.code==='Space'){ shoot(); } });
+addEventListener('keyup', e=>{ if(e.code==='ArrowLeft') leftHeld=false; if(e.code==='ArrowRight') rightHeld=false; });
+qs('#btnLeft').onpointerdown=()=>{ leftHeld=true }; qs('#btnLeft').onpointerup=()=>{ leftHeld=false };
+qs('#btnRight').onpointerdown=()=>{ rightHeld=true }; qs('#btnRight').onpointerup=()=>{ rightHeld=false };
+qs('#btnFire').onpointerdown=()=>{ if(!playing) return; shoot(); };
+
+// Drag to move on mobile
+let dragging=false; canvas.addEventListener('pointerdown', e=>{ dragging=true; });
+canvas.addEventListener('pointerup', e=>{ dragging=false; });
+canvas.addEventListener('pointermove', e=>{ if(!playing||!dragging) return; const rect=canvas.getBoundingClientRect(); player.x = Math.max(36, Math.min(canvas.width-36, e.clientX-rect.left)); });
+
+</script>
+</body>
+</html>
